@@ -149,20 +149,18 @@ export default function contribute(client: PluginClientContext) {
     .list()
     .then((result) => {
       for (const ws of result.entries) {
-        if (!ws.archivedAt) {
-          ensureHeaderButton(ws.id);
-        }
+        ensureHeaderButton(ws.id);
       }
     })
     .catch(() => {});
 
   const unsubscribeWorkspaces = client.paseo.workspaces.subscribe((update) => {
-    const ws = update.workspace;
-    if (!ws) return;
-    if (ws.archivedAt) {
-      removeHeaderButton(ws.id);
-    } else {
-      ensureHeaderButton(ws.id);
+    if (update.kind === "remove") {
+      removeHeaderButton(update.id);
+      return;
+    }
+    if (update.kind === "upsert") {
+      ensureHeaderButton(update.workspace.id);
     }
   });
 
