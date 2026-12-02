@@ -1,0 +1,186 @@
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import {
+  DEFAULT_SETTINGS,
+  computerControlSettings,
+  desktopCaptureRpc,
+  desktopClipboardGetRpc,
+  desktopClipboardSetRpc,
+  desktopKeyboardPressRpc,
+  desktopKeyboardTypeRpc,
+  desktopMouseRpc,
+  desktopStateRpc,
+  desktopStreamSub,
+  desktopWindowActionRpc,
+  desktopWindowsListRpc,
+  type ComputerControlSettingsValues,
+} from "./shared/contracts";
+import {
+  DESKTOP_AGENT_INSTRUCTIONS,
+  createDesktopAgentTools,
+  shouldAttachDesktopTools,
+} from "./server/agent-tools";
+import { DesktopService } from "./server/desktop-service";
+
+function waitWithSignal(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted || ms <= 0) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export default function contribute(server: PluginServerContext) {
+  const desktop = new DesktopService();
+  const settingsHandle = server.registerSettings(computerControlSettings);
+
+  let cachedSettings: ComputerControlSettingsValues | null = null;
+  const unsubscribeSettings = settingsHandle.subscribe((next) => {
+    if (next.status === "ready") {
+      cachedSettings = next.values;
+    }
+  });
+
+  async function getCurrentSettings(): Promise<ComputerControlSettingsValues> {
+    if (cachedSettings) {
+      return cachedSettings;
+    }
+    const state = await settingsHandle.read();
+    if (state.status === "ready") {
+      cachedSettings = state.values;
+      return state.values;
+    }
+    return DEFAULT_SETTINGS;
+  }
+
+  server.handle(desktopStateRpc, async (_input) => {
+    return await desktop.getState();
+  });
+
+  server.handle(desktopCaptureRpc, async (input) => {
+    return await desktop.captureFrame(input);
+  });
+
+  server.handle(desktopMouseRpc, async (input) => {
+    return await desktop.mouse(input);
+  });
+
+  server.handle(desktopKeyboardTypeRpc, async (input) => {
+    return await desktop.keyboardType(input);
+  });
+
+  server.handle(desktopKeyboardPressRpc, async (input) => {
+    return await desktop.keyboardPress(input);
+  });
+
+  server.handle(desktopWindowsListRpc, async (input) => {
+    return await desktop.listWindows(input);
+  });
+
+  server.handle(desktopWindowActionRpc, async (input) => {
+    const settings = await getCurrentSettings();
+    return await desktop.windowAction(input, settings);
+  });
+
+  server.handle(desktopClipboardGetRpc, async () => {
+    return await desktop.getClipboard();
+  });
+
+  server.handle(desktopClipboardSetRpc, async (input) => {
+    return await desktop.setClipboard(input);
+  });
+
+  server.handle(desktopStreamSub, async (input, { push, signal }) => {
+    const frameIntervalMs = Math.max(66, Math.round(1000 / Math.max(1, input.fps)));
+    let consecutiveErrors = 0;
+
+    while (!signal.aborted) {
+      const startedAt = Date.now();
+      try {
+        const frame = await desktop.captureFrame(
+          {
+            displayId: input.displayId,
+            format: "jpeg",
+            quality: input.quality,
+            maxWidth: input.maxWidth,
+            includeCursor: input.includeCursor,
+          },
+          signal,
+        );
+        if (signal.aborted) break;
+        consecutiveErrors = 0;
+        await push({ type: "frame", frame });
+      } catch (error) {
+        if (signal.aborted) break;
+        consecutiveErrors += 1;
+        const message = error instanceof Error ? error.message : String(error);
+        await push({ type: "error", message });
+        await waitWithSignal(Math.min(3000, 500 * consecutiveErrors), signal);
+        continue;
+      }
+
+      const elapsed = Date.now() - startedAt;
+      const remaining = frameIntervalMs - elapsed;
+      if (remaining > 0) {
+        await waitWithSignal(remaining, signal);
+      }
+    }
+  });
+
+  const agentTools = createDesktopAgentTools(desktop, getCurrentSettings);
+
+  server.addHook("agent.open.before", async ({ request }) => {
+    if (!desktop.isSupported()) {
+      return;
+    }
+    const settings = await getCurrentSettings();
+    if (!shouldAttachDesktopTools(request, settings)) {
+      return;
+    }
+
+    return {
+      ...request,
+      tools: [...request.tools, ...agentTools],
+      ...(settings.appendAgentInstructions
+        ? {
+            appendSystemPrompt: [
+              ...(request.appendSystemPrompt ?? []),
+              DESKTOP_AGENT_INSTRUCTIONS,
+            ],
+          }
+        : {}),
+    };
+  });
+
+  // Warm up the Windows helper in the background so first capture/action is instant.
+  if (desktop.isSupported()) {
+    void desktop
+      .getState()
+      .then((state) => {
+        if (state.supported) {
+          console.log(
+            `[computer-control] Ready on win32 (${state.displays.length} display(s), ${state.virtualBounds.width}x${state.virtualBounds.height})`,
+          );
+        } else if (state.error) {
+          console.error(`[computer-control] Warmup failed: ${state.error}`);
+        }
+      })
+      .catch((error) => {
+        console.error("[computer-control] Warmup error:", error);
+      });
+  }
+
+  return async () => {
+    unsubscribeSettings();
+    await desktop.dispose();
+  };
+}
