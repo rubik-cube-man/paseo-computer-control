@@ -146,6 +146,13 @@ export function DesktopSettingsScreen({ theme, host }: PluginSurfaceProps) {
             disabled={saving}
             onValueChange={(allowWindowClose) => patch({ allowWindowClose })}
           />
+          <SettingsSwitch
+            label="Show desktop border & Stop button"
+            hint="Display an orange border around all monitors and a top Stop Control button while an agent controls the desktop."
+            value={values.showControlOverlay}
+            disabled={saving}
+            onValueChange={(showControlOverlay) => patch({ showControlOverlay })}
+          />
           <SettingsSelect
             label="Agent screenshot max width"
             hint="Downscales wider monitors before saving screenshots for agent inspection."

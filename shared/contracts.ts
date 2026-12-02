@@ -65,6 +65,7 @@ export const computerControlSettings = defineSettings({
     allowBackgroundAgents: z.boolean().default(false),
     appendAgentInstructions: z.boolean().default(true),
     allowWindowClose: z.boolean().default(true),
+    showControlOverlay: z.boolean().default(true),
     streamFps: z.number().int().min(1).max(15).default(3),
     streamQuality: z.number().int().min(20).max(95).default(65),
     streamMaxWidth: z.number().int().min(480).max(3840).default(1280),
@@ -89,6 +90,17 @@ export const desktopStateRpc = defineRpc({
     cursor: pointSchema,
     displays: z.array(displayInfoSchema),
     activeWindow: windowInfoSchema.nullable(),
+    controlActive: z.boolean().default(false),
+    controlLabel: z.string().nullable().default(null),
+  }),
+});
+
+export const desktopControlStopRpc = defineRpc({
+  name: "desktop.control.stop",
+  input: z.object({}),
+  output: z.object({
+    ok: z.literal(true),
+    stoppedAgents: z.number(),
   }),
 });
 

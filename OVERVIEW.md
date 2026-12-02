@@ -10,8 +10,9 @@ The plugin compiles and runs a small local .NET Framework Win32 helper process o
 
 ## Capabilities
 
-- Live Desktop Control screen, sidebar item, workspace panel, and Command Center actions for viewing any monitor or the full virtual desktop
-- Interactive pointer modes (left click, double click, right click, middle click, move, and two-tap drag), directional scrolling, Unicode text typing, quick key presets, and custom hotkeys
+- Live Desktop Control screen, sidebar item, workspace and Explorer side-by-side panel, and Command Center actions for viewing any monitor or the full virtual desktop
+- Click-through orange border around all monitors and a top-center Stop Control button while an agent is controlling the desktop, hiding automatically when the turn ends or immediately canceling control when clicked
+- Interactive pointer modes (left click, double click, right click, middle click, move, and two-tap drag), directional scrolling, layout-aware text typing, quick key presets, and custom hotkeys
 - Window manager modal for listing, focusing, minimizing, maximizing, restoring, and closing visible windows
 - Host clipboard modal for reading from and writing to the Windows clipboard
 - Nine agent tools attached through `agent.open.before`: `desktop_list_displays`, `desktop_screenshot`, `desktop_mouse_action`, `desktop_keyboard_type`, `desktop_keyboard_press`, `desktop_list_windows`, `desktop_window_action`, `desktop_clipboard`, and `desktop_wait`

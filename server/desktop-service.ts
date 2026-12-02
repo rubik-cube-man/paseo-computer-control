@@ -40,13 +40,106 @@ export interface SavedCaptureResult {
 
 const MAX_RETAINED_SCREENSHOTS = 40;
 
+export type ControlCancelHandler = (cancelledAgentIds: string[], reason: string) => void;
+
 export class DesktopService {
   private readonly worker: WindowsDesktopWorker;
   private readonly screenshotDir: string;
+  private readonly activeAgents = new Map<string, string>();
+  private readonly cancelledAgents = new Set<string>();
+  private readonly cancelHandlers = new Set<ControlCancelHandler>();
+  private overlayShown = false;
+  private unsubscribeWorkerEvents: (() => void) | null = null;
 
   constructor(worker?: WindowsDesktopWorker) {
     this.worker = worker ?? new WindowsDesktopWorker();
     this.screenshotDir = path.join(os.tmpdir(), "paseo-computer-control", "screenshots");
+    this.unsubscribeWorkerEvents = this.worker.onEvent((eventName, data) => {
+      if (eventName === "cancel_requested") {
+        const reason =
+          data && typeof data === "object" && "reason" in data && typeof data.reason === "string"
+            ? data.reason
+            : "user_stop_button";
+        void this.cancelAllControl(reason);
+      }
+    });
+  }
+
+  public onCancelRequested(handler: ControlCancelHandler): () => void {
+    this.cancelHandlers.add(handler);
+    return () => {
+      this.cancelHandlers.delete(handler);
+    };
+  }
+
+  public isControlActive(): boolean {
+    return this.activeAgents.size > 0;
+  }
+
+  public getControlLabel(): string | null {
+    if (this.activeAgents.size === 0) {
+      return null;
+    }
+    const first = this.activeAgents.values().next().value;
+    return first ?? "Paseo is controlling this computer";
+  }
+
+  public async beginAgentControl(
+    agentId: string,
+    agentTitle: string | null,
+    settings: ComputerControlSettingsValues,
+  ): Promise<void> {
+    if (this.cancelledAgents.has(agentId)) {
+      throw new Error(
+        "Desktop control was cancelled by the user via the Stop Control button. Stop controlling the desktop immediately and wait for user instructions.",
+      );
+    }
+
+    const label = "Paseo is controlling this computer";
+    this.activeAgents.set(agentId, label);
+
+    if (settings.showControlOverlay && this.isSupported()) {
+      this.overlayShown = true;
+      await this.worker.call("overlay_show", { label }).catch((err) => {
+        console.error("[computer-control] Failed to show overlay:", err);
+      });
+    }
+  }
+
+  public async endAgentControl(agentId: string): Promise<void> {
+    this.activeAgents.delete(agentId);
+    this.cancelledAgents.delete(agentId);
+    if (this.activeAgents.size === 0 && this.overlayShown) {
+      this.overlayShown = false;
+      await this.worker.call("overlay_hide", {}).catch(() => {});
+    }
+  }
+
+  public clearAgentCancellation(agentId: string): void {
+    this.cancelledAgents.delete(agentId);
+  }
+
+  public async cancelAllControl(reason: string): Promise<string[]> {
+    const cancelledIds = Array.from(this.activeAgents.keys());
+    for (const id of cancelledIds) {
+      this.cancelledAgents.add(id);
+    }
+    this.activeAgents.clear();
+
+    if (this.overlayShown || this.isSupported()) {
+      this.overlayShown = false;
+      await this.worker.call("overlay_hide", {}).catch(() => {});
+    }
+
+    for (const handler of this.cancelHandlers) {
+      try {
+        handler(cancelledIds, reason);
+      } catch (err) {
+        console.error("[computer-control] Cancel handler failed:", err);
+      }
+    }
+
+    return cancelledIds;
   }
 
   public isSupported(): boolean {
@@ -65,6 +158,8 @@ export class DesktopService {
         cursor: { x: 0, y: 0 },
         displays: [],
         activeWindow: null,
+        controlActive: false,
+        controlLabel: null,
       };
     }
 
@@ -78,6 +173,8 @@ export class DesktopService {
         cursor: state.cursor,
         displays: state.displays,
         activeWindow: state.activeWindow,
+        controlActive: this.isControlActive(),
+        controlLabel: this.getControlLabel(),
       };
     } catch (error) {
       return {
@@ -88,6 +185,8 @@ export class DesktopService {
         cursor: { x: 0, y: 0 },
         displays: [],
         activeWindow: null,
+        controlActive: false,
+        controlLabel: null,
       };
     }
   }
@@ -262,6 +361,14 @@ export class DesktopService {
   }
 
   public async dispose(): Promise<void> {
+    if (this.unsubscribeWorkerEvents) {
+      this.unsubscribeWorkerEvents();
+      this.unsubscribeWorkerEvents = null;
+    }
+    this.activeAgents.clear();
+    this.cancelledAgents.clear();
+    this.cancelHandlers.clear();
+    this.overlayShown = false;
     await this.worker.dispose();
   }
 }

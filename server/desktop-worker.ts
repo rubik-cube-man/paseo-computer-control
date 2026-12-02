@@ -7,11 +7,14 @@ import { execCommand, terminateProcess } from "@getpaseo/plugin/server";
 import { WIN32_HELPER_CS } from "./win32-helper-source";
 
 interface HelperResponse {
-  id: number;
-  ok: boolean;
+  id?: number;
+  ok?: boolean;
   data?: unknown;
   error?: string;
+  event?: string;
 }
+
+export type HelperEventListener = (eventName: string, data: unknown) => void;
 
 interface PendingCall {
   resolve: (value: unknown) => void;
@@ -58,12 +61,20 @@ export class WindowsDesktopWorker {
   private stdoutBuffer = "";
   private nextId = 1;
   private pending = new Map<number, PendingCall>();
+  private eventListeners = new Set<HelperEventListener>();
   private queue: Promise<void> = Promise.resolve();
   private disposed = false;
 
   constructor(cacheDir?: string) {
     this.cacheDir =
       cacheDir ?? path.join(os.tmpdir(), "paseo-computer-control", "bin");
+  }
+
+  public onEvent(listener: HelperEventListener): () => void {
+    this.eventListeners.add(listener);
+    return () => {
+      this.eventListeners.delete(listener);
+    };
   }
 
   public isSupported(): boolean {
@@ -217,6 +228,21 @@ export class WindowsDesktopWorker {
       parsed = JSON.parse(line) as HelperResponse;
     } catch (error) {
       console.error("[desktop-helper] Failed to parse JSON line:", error);
+      return;
+    }
+
+    if (typeof parsed.event === "string") {
+      for (const listener of this.eventListeners) {
+        try {
+          listener(parsed.event, parsed.data);
+        } catch (err) {
+          console.error("[desktop-helper] Event listener error:", err);
+        }
+      }
+      return;
+    }
+
+    if (typeof parsed.id !== "number") {
       return;
     }
 

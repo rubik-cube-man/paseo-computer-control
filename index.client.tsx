@@ -54,6 +54,7 @@ export default function contribute(client: PluginClientContext) {
     id: "desktop",
     title: "Desktop",
     icon: "Monitor",
+    locations: ["workspace", "explorer"],
     Component: DesktopPanel,
   });
 
@@ -80,12 +81,22 @@ export default function contribute(client: PluginClientContext) {
   });
 
   client.addCommandCenterItem({
-    id: "open-desktop-panel",
-    title: "Open Desktop Panel",
+    id: "open-desktop-explorer",
+    title: "Watch Desktop beside chat (Explorer)",
     icon: "Monitor",
     context: "workspace",
     onSelect({ openPanel }) {
-      openPanel("desktop");
+      openPanel("desktop", { location: "explorer" });
+    },
+  });
+
+  client.addCommandCenterItem({
+    id: "open-desktop-panel",
+    title: "Open Desktop Panel Tab",
+    icon: "Monitor",
+    context: "workspace",
+    onSelect({ openPanel }) {
+      openPanel("desktop", { location: "workspace" });
     },
   });
 

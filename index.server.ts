@@ -5,6 +5,7 @@ import {
   desktopCaptureRpc,
   desktopClipboardGetRpc,
   desktopClipboardSetRpc,
+  desktopControlStopRpc,
   desktopKeyboardPressRpc,
   desktopKeyboardTypeRpc,
   desktopMouseRpc,
@@ -64,6 +65,19 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(desktopStateRpc, async (_input) => {
     return await desktop.getState();
+  });
+
+  server.handle(desktopControlStopRpc, async (_input, { paseo }) => {
+    const stopped = await desktop.cancelAllControl("ui_stop_button");
+    for (const agentId of stopped) {
+      void paseo.agents
+        .ref(agentId)
+        .reload()
+        .catch((err) => {
+          console.error(`[computer-control] Failed to interrupt agent ${agentId}:`, err);
+        });
+    }
+    return { ok: true as const, stoppedAgents: stopped.length };
   });
 
   server.handle(desktopCaptureRpc, async (input) => {
@@ -138,7 +152,27 @@ export default function contribute(server: PluginServerContext) {
 
   const agentTools = createDesktopAgentTools(desktop, getCurrentSettings);
 
-  server.addHook("agent.open.before", async ({ request }) => {
+  // Track the latest Paseo API instance from hooks/RPCs so the on-screen Stop button can interrupt active agents.
+  let latestPaseo: Parameters<Parameters<typeof server.addHook<"agent.turn.before">>[1]>[1]["paseo"] | null =
+    null;
+
+  const unsubscribeCancel = desktop.onCancelRequested((cancelledAgentIds, reason) => {
+    console.log(
+      `[computer-control] Control stopped (${reason}); cancelling ${cancelledAgentIds.length} active agent(s)`,
+    );
+    if (!latestPaseo) return;
+    for (const agentId of cancelledAgentIds) {
+      void latestPaseo.agents
+        .ref(agentId)
+        .reload()
+        .catch((err) => {
+          console.error(`[computer-control] Failed to interrupt agent ${agentId}:`, err);
+        });
+    }
+  });
+
+  server.addHook("agent.open.before", async ({ request }, { paseo }) => {
+    latestPaseo = paseo;
     if (!desktop.isSupported()) {
       return;
     }
@@ -161,6 +195,23 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
+  server.addHook("agent.turn.before", async ({ agent }, { paseo }) => {
+    latestPaseo = paseo;
+    desktop.clearAgentCancellation(agent.id);
+  });
+
+  server.addHook("agent.turn.after", async ({ agent }) => {
+    await desktop.endAgentControl(agent.id);
+  });
+
+  server.addHook("agent.close.after", async ({ agent }) => {
+    await desktop.endAgentControl(agent.id);
+  });
+
+  server.addHook("agent.archive.after", async ({ agent }) => {
+    await desktop.endAgentControl(agent.id);
+  });
+
   // Warm up the Windows helper in the background so first capture/action is instant.
   if (desktop.isSupported()) {
     void desktop
@@ -180,6 +231,7 @@ export default function contribute(server: PluginServerContext) {
   }
 
   return async () => {
+    unsubscribeCancel();
     unsubscribeSettings();
     await desktop.dispose();
   };

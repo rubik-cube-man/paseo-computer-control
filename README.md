@@ -5,7 +5,8 @@ A [Paseo](https://paseo.sh) plugin that adds **live interactive desktop control*
 ## Features
 
 ### Interactive Desktop Control UI
-- **Sidebar item, full screen, workspace panel, and Command Center actions** so you can view and drive your Windows desktop from Paseo desktop, web, or mobile (e.g. over Tailscale).
+- **Sidebar item, full screen, workspace & Explorer side-by-side panel, and Command Center actions** so you can watch and drive your Windows desktop beside an active agent chat from Paseo desktop, web, or mobile (e.g. over Tailscale).
+- **On-screen control indicator & emergency Stop button**: automatically draws a click-through orange border around every monitor plus a top-center **Stop Control** pill whenever an agent is controlling the desktop. Hides automatically when the turn ends, or immediately stops desktop control and interrupts the agent if clicked.
 - **Live screen streaming** with configurable FPS (1–15), JPEG quality, max width, multi-monitor picker (`Primary`, `All Displays`, or individual displays), cursor rendering, pause/resume, and manual snapshots.
 - **Full pointer & keyboard control**: left/double/right/middle click, move, two-tap drag, directional scroll, Unicode text typing, custom hotkeys (`ctrl+shift+p`, `win+r`, etc.), and quick-key presets.
 - **Window manager**: list visible windows with process/PID/bounds, focus, minimize, maximize, restore, or close.

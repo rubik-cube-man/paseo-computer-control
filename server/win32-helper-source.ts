@@ -186,6 +186,12 @@ namespace PaseoComputerControlHelper
         [DllImport("user32.dll")]
         public static extern uint MapVirtualKey(uint uCode, uint uMapType);
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern short VkKeyScanEx(char ch, IntPtr dwhkl);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetKeyboardLayout(uint idThread);
+
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
         [DllImport("user32.dll")]
@@ -216,7 +222,12 @@ namespace PaseoComputerControlHelper
         public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
         public const int GWL_EXSTYLE = -20;
+        public const int WS_EX_TRANSPARENT = 0x00000020;
         public const int WS_EX_TOOLWINDOW = 0x00000080;
+        public const int WS_EX_LAYERED = 0x00080000;
+        public const int WS_EX_NOACTIVATE = 0x08000000;
+        public const int WM_MOUSEACTIVATE = 0x0021;
+        public const int MA_NOACTIVATE = 3;
 
         [DllImport("user32.dll")]
         public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
@@ -226,6 +237,9 @@ namespace PaseoComputerControlHelper
 
         [DllImport("user32.dll")]
         public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
 
         [DllImport("user32.dll")]
         public static extern bool BringWindowToTop(IntPtr hWnd);
@@ -265,8 +279,338 @@ namespace PaseoComputerControlHelper
         public const uint WM_CLOSE = 0x0010;
     }
 
+    internal sealed class BorderForm : Form
+    {
+        private static readonly Color ChromaKey = Color.FromArgb(255, 1, 255);
+        private static readonly Color OuterBorder = Color.FromArgb(234, 88, 12);
+        private static readonly Color InnerBorder = Color.FromArgb(251, 146, 60);
+
+        public BorderForm(Rectangle bounds)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = bounds;
+            TopMost = true;
+            ShowInTaskbar = false;
+            BackColor = ChromaKey;
+            TransparencyKey = ChromaKey;
+            DoubleBuffered = true;
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= NativeMethods.WS_EX_LAYERED
+                    | NativeMethods.WS_EX_TRANSPARENT
+                    | NativeMethods.WS_EX_TOOLWINDOW
+                    | NativeMethods.WS_EX_NOACTIVATE;
+                return cp;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using (var outerPen = new Pen(OuterBorder, 6))
+            {
+                outerPen.Alignment = PenAlignment.Inset;
+                e.Graphics.DrawRectangle(outerPen, 0, 0, Width, Height);
+            }
+            using (var innerPen = new Pen(InnerBorder, 2))
+            {
+                innerPen.Alignment = PenAlignment.Inset;
+                e.Graphics.DrawRectangle(innerPen, 4, 4, Math.Max(1, Width - 8), Math.Max(1, Height - 8));
+            }
+        }
+    }
+
+    internal sealed class ControlBarForm : Form
+    {
+        private readonly Label statusLabel;
+        private readonly Button stopButton;
+        private readonly Action onStop;
+
+        public ControlBarForm(Action onStopCallback)
+        {
+            onStop = onStopCallback;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            TopMost = true;
+            ShowInTaskbar = false;
+            DoubleBuffered = true;
+            BackColor = Color.FromArgb(24, 24, 27);
+            Size = new Size(376, 40);
+
+            statusLabel = new Label
+            {
+                Text = "Paseo is controlling this computer",
+                ForeColor = Color.FromArgb(244, 244, 245),
+                BackColor = Color.Transparent,
+                Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Regular),
+                AutoSize = false,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Bounds = new Rectangle(30, 0, 232, 40)
+            };
+
+            stopButton = new Button
+            {
+                Text = "Stop Control",
+                ForeColor = Color.White,
+                BackColor = Color.FromArgb(220, 38, 38),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                TabStop = false,
+                Bounds = new Rectangle(266, 6, 98, 28)
+            };
+            stopButton.FlatAppearance.BorderSize = 0;
+            stopButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(239, 68, 68);
+            stopButton.FlatAppearance.MouseDownBackColor = Color.FromArgb(185, 28, 28);
+            stopButton.Click += (sender, args) => onStop();
+
+            Controls.Add(statusLabel);
+            Controls.Add(stopButton);
+            ApplyRoundedRegion();
+            PositionTopCenter();
+        }
+
+        public void SetLabel(string text)
+        {
+            statusLabel.Text = string.IsNullOrWhiteSpace(text)
+                ? "Paseo is controlling this computer"
+                : text;
+        }
+
+        public void PositionTopCenter()
+        {
+            var primary = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.Bounds : new Rectangle(0, 0, 1920, 1080);
+            Location = new Point(primary.X + (primary.Width - Width) / 2, primary.Y + 6);
+        }
+
+        private void ApplyRoundedRegion()
+        {
+            int r = 18;
+            using (var path = new GraphicsPath())
+            {
+                path.AddArc(0, 0, r, r, 180, 90);
+                path.AddArc(Width - r, 0, r, r, 270, 90);
+                path.AddArc(Width - r, Height - r, r, r, 0, 90);
+                path.AddArc(0, Height - r, r, r, 90, 90);
+                path.CloseFigure();
+                Region = new Region(path);
+            }
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+                return cp;
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == NativeMethods.WM_MOUSEACTIVATE)
+            {
+                m.Result = new IntPtr(NativeMethods.MA_NOACTIVATE);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+
+            using (var pen = new Pen(Color.FromArgb(249, 115, 22), 2))
+            {
+                e.Graphics.DrawRectangle(pen, 1, 1, Width - 3, Height - 3);
+            }
+
+            using (var brush = new SolidBrush(Color.FromArgb(249, 115, 22)))
+            {
+                e.Graphics.FillEllipse(brush, 12, 14, 11, 11);
+            }
+        }
+    }
+
+    internal static class ControlOverlay
+    {
+        private static readonly object Sync = new object();
+        private static Thread uiThread;
+        private static Form marshalForm;
+        private static readonly ManualResetEventSlim Ready = new ManualResetEventSlim(false);
+        private static readonly List<BorderForm> Borders = new List<BorderForm>();
+        private static ControlBarForm barForm;
+        private static bool visible;
+        private static Action onCancel;
+
+        public static void EnsureStarted(Action cancelCallback)
+        {
+            lock (Sync)
+            {
+                onCancel = cancelCallback;
+                if (uiThread != null && uiThread.IsAlive)
+                {
+                    return;
+                }
+                Ready.Reset();
+                uiThread = new Thread(() =>
+                {
+                    Application.EnableVisualStyles();
+                    marshalForm = new Form
+                    {
+                        ShowInTaskbar = false,
+                        FormBorderStyle = FormBorderStyle.None,
+                        Size = new Size(0, 0),
+                        Opacity = 0
+                    };
+                    var _handle = marshalForm.Handle;
+                    Ready.Set();
+                    Application.Run();
+                });
+                uiThread.IsBackground = true;
+                uiThread.SetApartmentState(ApartmentState.STA);
+                uiThread.Start();
+            }
+            Ready.Wait(3000);
+        }
+
+        public static void Show(string label, Action cancelCallback)
+        {
+            EnsureStarted(cancelCallback);
+            if (marshalForm == null || marshalForm.IsDisposed) return;
+
+            marshalForm.BeginInvoke(new Action(() =>
+            {
+                try
+                {
+                    RebuildBorders();
+                    if (barForm == null || barForm.IsDisposed)
+                    {
+                        barForm = new ControlBarForm(() =>
+                        {
+                            HideOnUiThread();
+                            Action cb = onCancel;
+                            if (cb != null) cb();
+                        });
+                    }
+                    barForm.SetLabel(label);
+                    barForm.PositionTopCenter();
+                    foreach (var b in Borders)
+                    {
+                        if (!b.Visible) b.Show();
+                    }
+                    if (!barForm.Visible) barForm.Show();
+                    visible = true;
+                }
+                catch { }
+            }));
+        }
+
+        public static void Hide()
+        {
+            if (marshalForm == null || marshalForm.IsDisposed) return;
+            try
+            {
+                marshalForm.BeginInvoke(new Action(HideOnUiThread));
+            }
+            catch { }
+        }
+
+        public static void Shutdown()
+        {
+            if (marshalForm == null || marshalForm.IsDisposed) return;
+            try
+            {
+                marshalForm.BeginInvoke(new Action(() =>
+                {
+                    HideOnUiThread();
+                    foreach (var b in Borders)
+                    {
+                        try { b.Dispose(); } catch { }
+                    }
+                    Borders.Clear();
+                    if (barForm != null && !barForm.IsDisposed)
+                    {
+                        try { barForm.Dispose(); } catch { }
+                        barForm = null;
+                    }
+                    Application.ExitThread();
+                }));
+            }
+            catch { }
+        }
+
+        private static void RebuildBorders()
+        {
+            var screens = Screen.AllScreens;
+            bool same = Borders.Count == screens.Length;
+            if (same)
+            {
+                for (int i = 0; i < screens.Length; i++)
+                {
+                    if (Borders[i].IsDisposed || Borders[i].Bounds != screens[i].Bounds)
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if (same) return;
+
+            foreach (var old in Borders)
+            {
+                try { old.Hide(); old.Dispose(); } catch { }
+            }
+            Borders.Clear();
+
+            foreach (var s in screens)
+            {
+                Borders.Add(new BorderForm(s.Bounds));
+            }
+        }
+
+        private static void HideOnUiThread()
+        {
+            visible = false;
+            foreach (var b in Borders)
+            {
+                try { if (!b.IsDisposed && b.Visible) b.Hide(); } catch { }
+            }
+            if (barForm != null && !barForm.IsDisposed && barForm.Visible)
+            {
+                try { barForm.Hide(); } catch { }
+            }
+        }
+
+        public static bool IsVisible
+        {
+            get { return visible; }
+        }
+    }
+
     internal static class Program
     {
+        private static readonly object StdoutLock = new object();
+        private static readonly int CurrentPid = Process.GetCurrentProcess().Id;
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer
         {
             MaxJsonLength = int.MaxValue,
@@ -310,6 +654,7 @@ namespace PaseoComputerControlHelper
 
                     if (op == "exit")
                     {
+                        ControlOverlay.Shutdown();
                         WriteOk(id, new Dictionary<string, object> { { "ok", true } });
                         break;
                     }
@@ -373,6 +718,14 @@ namespace PaseoComputerControlHelper
                     return GetClipboard();
                 case "clipboard_set":
                     return SetClipboard(GetString(p, "text", ""));
+                case "overlay_show":
+                    ControlOverlay.Show(
+                        GetString(p, "label", "Paseo is controlling this computer"),
+                        () => WriteEvent("cancel_requested", new Dictionary<string, object> { { "reason", "user_stop_button" } }));
+                    return new Dictionary<string, object> { { "ok", true }, { "visible", true } };
+                case "overlay_hide":
+                    ControlOverlay.Hide();
+                    return new Dictionary<string, object> { { "ok", true }, { "visible", false } };
                 default:
                     throw new InvalidOperationException("Unknown operation: " + op);
             }
@@ -859,10 +1212,32 @@ namespace PaseoComputerControlHelper
             NativeMethods.SendInput(1, inputs, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
         }
 
+        private static void SendUnicodeChar(char ch)
+        {
+            var down = new NativeMethods.INPUT[1];
+            down[0].type = NativeMethods.INPUT_KEYBOARD;
+            down[0].U.ki.wVk = 0;
+            down[0].U.ki.wScan = ch;
+            down[0].U.ki.dwFlags = NativeMethods.KEYEVENTF_UNICODE;
+            NativeMethods.SendInput(1, down, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
+
+            var up = new NativeMethods.INPUT[1];
+            up[0].type = NativeMethods.INPUT_KEYBOARD;
+            up[0].U.ki.wVk = 0;
+            up[0].U.ki.wScan = ch;
+            up[0].U.ki.dwFlags = NativeMethods.KEYEVENTF_UNICODE | NativeMethods.KEYEVENTF_KEYUP;
+            NativeMethods.SendInput(1, up, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
+        }
+
         private static Dictionary<string, object> HandleKeyboardType(Dictionary<string, object> p)
         {
             string text = GetString(p, "text", "");
             int delayMs = Clamp(GetInt(p, "delayMs", 0), 0, 200);
+
+            IntPtr fg = NativeMethods.GetForegroundWindow();
+            uint fgPid;
+            uint fgThread = fg != IntPtr.Zero ? NativeMethods.GetWindowThreadProcessId(fg, out fgPid) : 0;
+            IntPtr hkl = NativeMethods.GetKeyboardLayout(fgThread);
 
             for (int i = 0; i < text.Length; i++)
             {
@@ -888,18 +1263,30 @@ namespace PaseoComputerControlHelper
                 }
                 else
                 {
-                    var inputs = new NativeMethods.INPUT[2];
-                    inputs[0].type = NativeMethods.INPUT_KEYBOARD;
-                    inputs[0].U.ki.wVk = 0;
-                    inputs[0].U.ki.wScan = ch;
-                    inputs[0].U.ki.dwFlags = NativeMethods.KEYEVENTF_UNICODE;
+                    short vkState = (ch >= 0x20 && ch <= 0x7E) ? NativeMethods.VkKeyScanEx(ch, hkl) : (short)-1;
+                    if (vkState != -1)
+                    {
+                        ushort vk = (ushort)(vkState & 0xFF);
+                        int shiftState = (vkState >> 8) & 0xFF;
+                        bool needShift = (shiftState & 1) != 0;
+                        bool needCtrl = (shiftState & 2) != 0;
+                        bool needAlt = (shiftState & 4) != 0;
 
-                    inputs[1].type = NativeMethods.INPUT_KEYBOARD;
-                    inputs[1].U.ki.wVk = 0;
-                    inputs[1].U.ki.wScan = ch;
-                    inputs[1].U.ki.dwFlags = NativeMethods.KEYEVENTF_UNICODE | NativeMethods.KEYEVENTF_KEYUP;
+                        if (needCtrl) SendVirtualKey(0x11, false);
+                        if (needAlt) SendVirtualKey(0x12, false);
+                        if (needShift) SendVirtualKey(0x10, false);
 
-                    NativeMethods.SendInput(2, inputs, Marshal.SizeOf(typeof(NativeMethods.INPUT)));
+                        SendVirtualKey(vk, false);
+                        SendVirtualKey(vk, true);
+
+                        if (needShift) SendVirtualKey(0x10, true);
+                        if (needAlt) SendVirtualKey(0x12, true);
+                        if (needCtrl) SendVirtualKey(0x11, true);
+                    }
+                    else
+                    {
+                        SendUnicodeChar(ch);
+                    }
                 }
 
                 if (delayMs > 0)
@@ -1027,6 +1414,10 @@ namespace PaseoComputerControlHelper
             {
                 if (!NativeMethods.IsWindowVisible(hwnd)) return true;
 
+                uint wPid;
+                NativeMethods.GetWindowThreadProcessId(hwnd, out wPid);
+                if ((int)wPid == CurrentPid) return true;
+
                 int exStyle = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
                 if ((exStyle & NativeMethods.WS_EX_TOOLWINDOW) != 0) return true;
 
@@ -1125,6 +1516,7 @@ namespace PaseoComputerControlHelper
 
                 NativeMethods.BringWindowToTop(hwnd);
                 NativeMethods.SetForegroundWindow(hwnd);
+                NativeMethods.SwitchToThisWindow(hwnd, true);
             }
             finally
             {
@@ -1310,8 +1702,11 @@ namespace PaseoComputerControlHelper
                 { "ok", true },
                 { "data", data }
             };
-            Console.WriteLine(Json.Serialize(resp));
-            Console.Out.Flush();
+            lock (StdoutLock)
+            {
+                Console.WriteLine(Json.Serialize(resp));
+                Console.Out.Flush();
+            }
         }
 
         private static void WriteError(long id, string message)
@@ -1322,8 +1717,25 @@ namespace PaseoComputerControlHelper
                 { "ok", false },
                 { "error", message ?? "Unknown error" }
             };
-            Console.WriteLine(Json.Serialize(resp));
-            Console.Out.Flush();
+            lock (StdoutLock)
+            {
+                Console.WriteLine(Json.Serialize(resp));
+                Console.Out.Flush();
+            }
+        }
+
+        private static void WriteEvent(string eventName, Dictionary<string, object> data)
+        {
+            var evt = new Dictionary<string, object>
+            {
+                { "event", eventName },
+                { "data", data }
+            };
+            lock (StdoutLock)
+            {
+                Console.WriteLine(Json.Serialize(evt));
+                Console.Out.Flush();
+            }
         }
 
         private static Dictionary<string, object> GetDict(Dictionary<string, object> d, string key)

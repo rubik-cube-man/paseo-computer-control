@@ -34,6 +34,7 @@ import {
   desktopCaptureRpc,
   desktopClipboardGetRpc,
   desktopClipboardSetRpc,
+  desktopControlStopRpc,
   desktopKeyboardPressRpc,
   desktopKeyboardTypeRpc,
   desktopMouseRpc,
@@ -126,6 +127,7 @@ export function DesktopControlView({
   const settings = settingsState.status === "ready" ? settingsState.values : DEFAULT_SETTINGS;
 
   const getState = useRpc(desktopStateRpc);
+  const stopControl = useRpc(desktopControlStopRpc);
   const captureSnapshot = useRpc(desktopCaptureRpc);
   const sendMouse = useRpc(desktopMouseRpc);
   const typeText = useRpc(desktopKeyboardTypeRpc);
@@ -169,7 +171,18 @@ export function DesktopControlView({
   const stateQuery = useQuery({
     queryKey: ["paseo-computer-control", host.id, "state"],
     queryFn: () => getState({}),
-    refetchInterval: 15_000,
+    refetchInterval: 3_000,
+  });
+
+  const stopControlMutation = useMutation({
+    mutationFn: () => stopControl({}),
+    onSuccess: () => {
+      toast.show("Desktop control stopped", { variant: "warning" });
+      void stateQuery.refetch();
+    },
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : String(error));
+    },
   });
 
   const windowsQuery = useQuery({
@@ -720,6 +733,42 @@ export function DesktopControlView({
           ) : null}
         </View>
       </View>
+
+      {stateQuery.data?.controlActive ? (
+        <View
+          style={[
+            styles.banner,
+            { borderColor: theme.colors.statusWarning },
+          ]}
+        >
+          <View style={styles.row}>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: theme.colors.statusWarning },
+              ]}
+            />
+            <Text style={{ color: theme.colors.foreground, fontSize: 12, fontWeight: "600" }}>
+              {stateQuery.data.controlLabel ?? "Paseo is controlling this computer"}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Stop Paseo desktop control"
+            style={[
+              styles.pill,
+              {
+                backgroundColor: theme.colors.statusDanger,
+                borderColor: theme.colors.statusDanger,
+              },
+            ]}
+            onPress={() => stopControlMutation.mutate()}
+          >
+            <Icon name="X" size={13} color={theme.colors.accentForeground} />
+            <Text style={styles.pillTextActive}>Stop Control</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {unsupportedError || streamError ? (
         <View style={styles.banner}>

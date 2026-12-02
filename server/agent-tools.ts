@@ -464,7 +464,7 @@ export function createDesktopAgentTools(
     },
   });
 
-  return [
+  const rawTools = [
     listDisplaysTool,
     screenshotTool,
     mouseActionTool,
@@ -475,4 +475,13 @@ export function createDesktopAgentTools(
     clipboardTool,
     waitTool,
   ];
+
+  return rawTools.map((tool) => ({
+    ...tool,
+    async execute(input, context) {
+      const settings = await getSettings();
+      await desktop.beginAgentControl(context.agent.id, context.agent.title, settings);
+      return await tool.execute(input, context);
+    },
+  }));
 }
