@@ -1,4 +1,5 @@
 import type {
+  PluginButtonRegistration,
   PluginClientContext,
   PluginScreenProps,
   PluginSidebarItemProps,
@@ -110,5 +111,67 @@ export default function contribute(client: PluginClientContext) {
     },
   });
 
-  return () => {};
+  // Add a one-click "Desktop" button to the top header bar of every workspace on this host.
+  const headerButtons = new Map<string, PluginButtonRegistration>();
+  let disposed = false;
+
+  function ensureHeaderButton(workspaceId: string) {
+    if (disposed || headerButtons.has(workspaceId)) {
+      return;
+    }
+    const reg = client.addHeaderButton({
+      id: "watch-desktop",
+      workspaceId,
+      button: {
+        title: "Watch Desktop beside chat",
+        label: "Desktop",
+        icon: "Monitor",
+        behavior: {
+          kind: "action",
+          onPress() {
+            client.openPanel("desktop", { workspaceId, location: "explorer" });
+          },
+        },
+      },
+    });
+    headerButtons.set(workspaceId, reg);
+  }
+
+  function removeHeaderButton(workspaceId: string) {
+    const existing = headerButtons.get(workspaceId);
+    if (existing) {
+      existing.remove();
+      headerButtons.delete(workspaceId);
+    }
+  }
+
+  void client.paseo.workspaces
+    .list()
+    .then((result) => {
+      for (const ws of result.entries) {
+        if (!ws.archivedAt) {
+          ensureHeaderButton(ws.id);
+        }
+      }
+    })
+    .catch(() => {});
+
+  const unsubscribeWorkspaces = client.paseo.workspaces.subscribe((update) => {
+    const ws = update.workspace;
+    if (!ws) return;
+    if (ws.archivedAt) {
+      removeHeaderButton(ws.id);
+    } else {
+      ensureHeaderButton(ws.id);
+    }
+  });
+
+  return () => {
+    disposed = true;
+    unsubscribeWorkspaces();
+    for (const reg of headerButtons.values()) {
+      reg.remove();
+    }
+    headerButtons.clear();
+  };
 }
