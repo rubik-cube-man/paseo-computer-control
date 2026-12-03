@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   DEFAULT_SETTINGS,
@@ -116,6 +117,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(desktopStreamSub, async (input, { push, signal }) => {
     const frameIntervalMs = Math.max(66, Math.round(1000 / Math.max(1, input.fps)));
     let consecutiveErrors = 0;
+    let lastFrameSignature: string | null = null;
 
     while (!signal.aborted) {
       const startedAt = Date.now();
@@ -132,10 +134,18 @@ export default function contribute(server: PluginServerContext) {
         );
         if (signal.aborted) break;
         consecutiveErrors = 0;
-        await push({ type: "frame", frame });
+
+        // Skip pushing unchanged frames so idle screens use zero bandwidth and zero client GPU decodes.
+        const imageHash = createHash("sha1").update(frame.base64).digest("hex");
+        const signature = `${frame.width}x${frame.height}:${frame.cursor.x},${frame.cursor.y}:${imageHash}`;
+        if (signature !== lastFrameSignature) {
+          lastFrameSignature = signature;
+          await push({ type: "frame", frame });
+        }
       } catch (error) {
         if (signal.aborted) break;
         consecutiveErrors += 1;
+        lastFrameSignature = null;
         const message = error instanceof Error ? error.message : String(error);
         await push({ type: "error", message });
         await waitWithSignal(Math.min(3000, 500 * consecutiveErrors), signal);

@@ -405,7 +405,12 @@ namespace PaseoComputerControlHelper
                 path.AddArc(Width - r, Height - r, r, r, 0, 90);
                 path.AddArc(0, Height - r, r, r, 90, 90);
                 path.CloseFigure();
+                var previousRegion = Region;
                 Region = new Region(path);
+                if (previousRegion != null)
+                {
+                    previousRegion.Dispose();
+                }
             }
         }
 
@@ -1019,8 +1024,9 @@ namespace PaseoComputerControlHelper
                     if (jpegCodec != null)
                     {
                         using (var encParams = new EncoderParameters(1))
+                        using (var qualityParam = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality))
                         {
-                            encParams.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
+                            encParams.Param[0] = qualityParam;
                             bmp.Save(ms, jpegCodec, encParams);
                         }
                     }

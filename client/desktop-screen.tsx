@@ -14,7 +14,7 @@ import {
   useToast,
 } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   type GestureResponderEvent,
@@ -43,6 +43,11 @@ import {
   desktopWindowActionRpc,
   desktopWindowsListRpc,
 } from "../shared/contracts";
+import {
+  type FrameObjectUrl,
+  createFrameObjectUrl,
+  subscribeDocumentVisibility,
+} from "./web";
 
 type PointerMode = "click" | "double_click" | "right_click" | "middle_click" | "move" | "drag";
 
@@ -112,6 +117,15 @@ function extractRelativePoint(event: GestureResponderEvent): DesktopPoint | null
   return { x, y };
 }
 
+interface RenderedFrame {
+  uri: string;
+  width: number;
+  height: number;
+  sourceBounds: CaptureFrame["sourceBounds"];
+  cursor: CaptureFrame["cursor"];
+  timestamp: number;
+}
+
 export interface DesktopControlViewProps extends PluginHostProps {
   onOpenSettings?: () => void;
 }
@@ -139,8 +153,57 @@ export function DesktopControlView({
 
   const [displayId, setDisplayId] = useState<string>("primary");
   const [streaming, setStreaming] = useState<boolean>(true);
+  const [pageVisible, setPageVisible] = useState<boolean>(true);
   const [pointerMode, setPointerMode] = useState<PointerMode>("click");
-  const [frame, setFrame] = useState<CaptureFrame | null>(null);
+  const [frame, setFrame] = useState<RenderedFrame | null>(null);
+  const currentUrlRef = useRef<FrameObjectUrl | null>(null);
+  const pendingRevokeRef = useRef<FrameObjectUrl | null>(null);
+
+  const handleIncomingFrame = useCallback((incoming: CaptureFrame) => {
+    const nextUrl = createFrameObjectUrl(incoming.base64, incoming.mimeType);
+    // If an older URL was still awaiting onLoadEnd, revoke it immediately so at most 2 frames exist.
+    if (pendingRevokeRef.current) {
+      pendingRevokeRef.current.revoke();
+      pendingRevokeRef.current = null;
+    }
+    if (currentUrlRef.current) {
+      pendingRevokeRef.current = currentUrlRef.current;
+    }
+    currentUrlRef.current = nextUrl;
+
+    setFrame({
+      uri: nextUrl.uri,
+      width: incoming.width,
+      height: incoming.height,
+      sourceBounds: incoming.sourceBounds,
+      cursor: incoming.cursor,
+      timestamp: incoming.timestamp,
+    });
+  }, []);
+
+  const handleImageLoadEnd = useCallback(() => {
+    if (pendingRevokeRef.current) {
+      pendingRevokeRef.current.revoke();
+      pendingRevokeRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return subscribeDocumentVisibility(setPageVisible);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (pendingRevokeRef.current) {
+        pendingRevokeRef.current.revoke();
+        pendingRevokeRef.current = null;
+      }
+      if (currentUrlRef.current) {
+        currentUrlRef.current.revoke();
+        currentUrlRef.current = null;
+      }
+    };
+  }, []);
   const [streamStatus, setStreamStatus] = useState<PluginSubscriptionState["status"] | "paused">(
     "connecting",
   );
@@ -171,7 +234,7 @@ export function DesktopControlView({
   const stateQuery = useQuery({
     queryKey: ["paseo-computer-control", host.id, "state"],
     queryFn: () => getState({}),
-    refetchInterval: 3_000,
+    refetchInterval: pageVisible ? 5_000 : false,
   });
 
   const stopControlMutation = useMutation({
@@ -201,7 +264,7 @@ export function DesktopControlView({
         includeCursor: settings.includeCursor,
       }),
     onSuccess: (captured) => {
-      setFrame(captured);
+      handleIncomingFrame(captured);
       setStreamError(null);
     },
     onError: (error) => {
@@ -619,14 +682,14 @@ export function DesktopControlView({
 
   return (
     <View style={styles.root}>
-      {streaming && !unsupportedError ? (
+      {streaming && pageVisible && !unsupportedError ? (
         <DesktopStreamBridge
           displayId={displayId}
           fps={settings.streamFps}
           quality={settings.streamQuality}
           maxWidth={settings.streamMaxWidth}
           includeCursor={settings.includeCursor}
-          onFrame={setFrame}
+          onFrame={handleIncomingFrame}
           onStreamError={setStreamError}
           onStatusChange={handleStatusChange}
         />
@@ -828,10 +891,11 @@ export function DesktopControlView({
               style={{ width: fitted.width, height: fitted.height }}
             >
               <Image
-                source={{ uri: `data:${frame.mimeType};base64,${frame.base64}` }}
+                source={{ uri: frame.uri }}
                 style={{ width: fitted.width, height: fitted.height }}
                 resizeMode="stretch"
                 fadeDuration={0}
+                onLoadEnd={handleImageLoadEnd}
               />
             </View>
             {lastClickMarker ? (
