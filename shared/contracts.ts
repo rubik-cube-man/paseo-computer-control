@@ -66,6 +66,8 @@ export const computerControlSettings = defineSettings({
     appendAgentInstructions: z.boolean().default(true),
     allowWindowClose: z.boolean().default(true),
     showControlOverlay: z.boolean().default(true),
+    queueEnabled: z.boolean().default(true),
+    queueSubagentGraceMs: z.number().int().min(0).max(30000).default(3000),
     streamFps: z.number().int().min(1).max(15).default(3),
     streamQuality: z.number().int().min(20).max(95).default(65),
     streamMaxWidth: z.number().int().min(480).max(3840).default(1280),

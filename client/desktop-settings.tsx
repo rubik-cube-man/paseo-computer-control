@@ -59,6 +59,14 @@ const AGENT_WIDTH_OPTIONS = [
   { label: "2560 px", value: "2560" },
 ] as const;
 
+const GRACE_PERIOD_OPTIONS = [
+  { label: "0s (release immediately)", value: "0" },
+  { label: "1.5 seconds", value: "1500" },
+  { label: "3 seconds (recommended)", value: "3000" },
+  { label: "5 seconds", value: "5000" },
+  { label: "10 seconds", value: "10000" },
+] as const;
+
 export function DesktopSettingsScreen({ theme, host }: PluginSurfaceProps) {
   const settings = useSettings(computerControlSettings);
   const getState = useRpc(desktopStateRpc);
@@ -160,6 +168,26 @@ export function DesktopSettingsScreen({ theme, host }: PluginSurfaceProps) {
             options={AGENT_WIDTH_OPTIONS}
             disabled={saving}
             onValueChange={(next) => patch({ agentScreenshotMaxWidth: Number(next) })}
+          />
+        </SettingsCard>
+      </SettingsSection>
+
+      <SettingsSection title="Work Queue & Project Locks">
+        <SettingsCard>
+          <SettingsSwitch
+            label="Enable per-project work queue"
+            hint="Hold one lock per project across workspaces while keeping sub-agents unblocked and retaining the parent workspace lock until descendant sub-agents finish."
+            value={values.queueEnabled}
+            disabled={saving}
+            onValueChange={(queueEnabled) => patch({ queueEnabled })}
+          />
+          <SettingsSelect
+            label="Sub-agent handoff grace period"
+            hint="How long to hold the project lock after a sub-agent finishes so the parent agent can wake up without losing the lock."
+            value={String(values.queueSubagentGraceMs)}
+            options={GRACE_PERIOD_OPTIONS}
+            disabled={saving || !values.queueEnabled}
+            onValueChange={(next) => patch({ queueSubagentGraceMs: Number(next) })}
           />
         </SettingsCard>
       </SettingsSection>

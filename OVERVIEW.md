@@ -17,6 +17,7 @@ The plugin compiles and runs a small local .NET Framework Win32 helper process o
 - Host clipboard modal for reading from and writing to the Windows clipboard
 - Nine agent tools attached through `agent.open.before`: `desktop_list_displays`, `desktop_screenshot`, `desktop_mouse_action`, `desktop_keyboard_type`, `desktop_keyboard_press`, `desktop_list_windows`, `desktop_window_action`, `desktop_clipboard`, and `desktop_wait`
 - Per-agent composer toggle to enable or disable desktop control tools on individual agents
+- Per-project work queue and lock manager: queue messages via `/q`, `/queue`, or the composer Queue pill so only one workspace works per project at a time while sub-agents remain unblocked and keep their parent workspace lock alive across nested workspaces/projects, with sidebar badges, live chat queue cards, and a per-project queue overview for reprioritizing or canceling work
 
 ## Settings
 

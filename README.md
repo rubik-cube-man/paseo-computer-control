@@ -25,6 +25,15 @@ Attached automatically via Paseo's `agent.open.before` hook (configurable global
 - `desktop_clipboard` — get or set Windows clipboard text.
 - `desktop_wait` — short bounded waits for UI transitions.
 
+### Per-Project Work Queue & Locks
+- **One active workspace per project**: when a top-level agent runs in a workspace, that workspace acquires the project's lock so other workspaces in the same project don't fight over shared directories/checkouts.
+- **Sub-agent tree awareness**: sub-agents (`parentAgentId != null` or nested child workspaces) are never blocked by locks, never lock their own project, and **keep their parent workspace's lock alive** across nested directories/workspaces/projects even while the parent agent is sleeping (with a configurable handoff grace window after a sub-agent finishes).
+- **Queue from anywhere**: use `/q <message>`, `/queue <message>`, or click the live **Queue** composer pill above any top-level agent's input box. Normal Send remains available as an immediate override.
+- **Clear visibility & priority control**:
+  - **Sidebar workspace badges** (`Lock`, `Lock (+N sub)`, `Queued #1`)
+  - **Live chat timeline cards** showing real-time queue position (`Queued #2 of 3`) with inline **Move to #1**, **Up**, **Down**, **Run Now**, and **Cancel** buttons
+  - **Per-project Work Queue overview** (Sidebar **Queue** screen, Workspace/Explorer **Queue** panel, and **Queue** workspace header button) with lock holder + active sub-agent tree view, reprioritization, and manual **Release Lock**.
+
 ## How It Works
 
 Instead of requiring native Node addons (`node-gyp`, Python, or C++ build tools), the server runtime compiles a self-contained C# `.NET Framework 4` helper once on demand using Windows' built-in `csc.exe`, caches the binary in `%TEMP%\paseo-computer-control\bin`, and communicates with it over newline-delimited JSON stdin/stdout.

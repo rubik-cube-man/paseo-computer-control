@@ -17,11 +17,21 @@ import {
   type ComputerControlSettingsValues,
 } from "./shared/contracts";
 import {
+  queueCancelRpc,
+  queueDispatchNowRpc,
+  queueEnqueueRpc,
+  queueReleaseLockRpc,
+  queueReorderRpc,
+  queueStateRpc,
+  queueWatchSub,
+} from "./shared/queue-contracts";
+import {
   DESKTOP_AGENT_INSTRUCTIONS,
   createDesktopAgentTools,
   shouldAttachDesktopTools,
 } from "./server/agent-tools";
 import { DesktopService } from "./server/desktop-service";
+import { WorkQueueManager } from "./server/work-queue";
 
 function waitWithSignal(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -63,6 +73,63 @@ export default function contribute(server: PluginServerContext) {
     }
     return DEFAULT_SETTINGS;
   }
+
+  const workQueue = new WorkQueueManager(getCurrentSettings);
+
+  server.handle(queueStateRpc, async (_input, { paseo }) => {
+    await workQueue.init(paseo);
+    return await workQueue.reconcile(paseo);
+  });
+
+  server.handle(queueWatchSub, async (_input, { paseo, push, signal }) => {
+    await workQueue.init(paseo);
+    if (signal.aborted) return;
+
+    await push(workQueue.getSnapshot());
+    if (signal.aborted) return;
+
+    await new Promise<void>((resolve) => {
+      const unsubscribe = workQueue.subscribe((snapshot) => {
+        if (!signal.aborted) {
+          void push(snapshot).catch(() => {});
+        }
+      });
+      const onAbort = () => {
+        unsubscribe();
+        resolve();
+      };
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  });
+
+  server.handle(queueEnqueueRpc, async (input, { paseo }) => {
+    await workQueue.init(paseo);
+    return await workQueue.enqueue(input, paseo);
+  });
+
+  server.handle(queueReorderRpc, async (input, { paseo }) => {
+    await workQueue.init(paseo);
+    return await workQueue.reorder(input.itemId, input.action);
+  });
+
+  server.handle(queueCancelRpc, async (input, { paseo }) => {
+    await workQueue.init(paseo);
+    return await workQueue.cancel(input.itemId);
+  });
+
+  server.handle(queueDispatchNowRpc, async (input, { paseo }) => {
+    await workQueue.init(paseo);
+    return await workQueue.dispatchNow(input.itemId, paseo);
+  });
+
+  server.handle(queueReleaseLockRpc, async (input, { paseo }) => {
+    await workQueue.init(paseo);
+    return await workQueue.releaseLock(input.projectId, paseo);
+  });
 
   server.handle(desktopStateRpc, async (_input) => {
     return await desktop.getState();
@@ -205,21 +272,38 @@ export default function contribute(server: PluginServerContext) {
     };
   });
 
+  server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
+    latestPaseo = paseo;
+    await workQueue.init(paseo);
+    await workQueue.onAgentCreated(agent, paseo);
+  });
+
   server.addHook("agent.turn.before", async ({ agent }, { paseo }) => {
     latestPaseo = paseo;
     desktop.clearAgentCancellation(agent.id);
+    await workQueue.init(paseo);
+    await workQueue.onTurnStarted(agent, paseo);
   });
 
-  server.addHook("agent.turn.after", async ({ agent }) => {
+  server.addHook("agent.turn.after", async ({ agent }, { paseo }) => {
+    latestPaseo = paseo;
     await desktop.endAgentControl(agent.id);
+    await workQueue.init(paseo);
+    await workQueue.onTurnEnded(agent, paseo);
   });
 
-  server.addHook("agent.close.after", async ({ agent }) => {
+  server.addHook("agent.close.after", async ({ agent }, { paseo }) => {
+    latestPaseo = paseo;
     await desktop.endAgentControl(agent.id);
+    await workQueue.init(paseo);
+    await workQueue.onAgentClosed(agent, paseo);
   });
 
-  server.addHook("agent.archive.after", async ({ agent }) => {
+  server.addHook("agent.archive.after", async ({ agent }, { paseo }) => {
+    latestPaseo = paseo;
     await desktop.endAgentControl(agent.id);
+    await workQueue.init(paseo);
+    await workQueue.onAgentClosed(agent, paseo);
   });
 
   // Warm up the Windows helper in the background so first capture/action is instant.
@@ -243,6 +327,7 @@ export default function contribute(server: PluginServerContext) {
   return async () => {
     unsubscribeCancel();
     unsubscribeSettings();
+    workQueue.dispose();
     await desktop.dispose();
   };
 }
