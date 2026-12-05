@@ -75,6 +75,7 @@ export function DesktopSettingsScreen({ theme, host }: PluginSurfaceProps) {
   const hostState = useQuery({
     queryKey: ["paseo-computer-control", host.id, "settings-diagnostics"],
     queryFn: () => getState({}),
+    retry: false,
   });
 
   if (settings.status === "loading") {

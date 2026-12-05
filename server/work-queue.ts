@@ -50,7 +50,7 @@ type SnapshotListener = (snapshot: QueueSnapshot) => void;
 
 const MAX_HISTORY_ENTRIES = 120;
 const ROOT_SETTLE_DELAY_MS = 450;
-const RECONCILE_INTERVAL_MS = 10_000;
+const RECONCILE_INTERVAL_MS = 30_000;
 
 function isAgentRunningStatus(status: string | null | undefined): boolean {
   return status === "running" || status === "initializing";
@@ -104,6 +104,8 @@ export class WorkQueueManager {
   private readonly dispatchingProjects = new Set<string>();
   private latestPaseo: PaseoApi | null = null;
   private version = 1;
+  private lastEmittedSignature: string | null = null;
+  private reconcileInFlight = false;
   private reconcileTimer: ReturnType<typeof setInterval> | null = null;
   private loaded = false;
   private disposed = false;
@@ -219,10 +221,23 @@ export class WorkQueueManager {
     return null;
   }
 
-  private emit(): void {
-    this.version += 1;
+  private emit(force = false): void {
     this.ensureReconcileTimer();
-    const snapshot = this.getSnapshot();
+    const draft = this.getSnapshot();
+    const signature = JSON.stringify({
+      projects: draft.projects,
+      recentHistory: draft.recentHistory,
+    });
+    if (!force && signature === this.lastEmittedSignature) {
+      return;
+    }
+    this.lastEmittedSignature = signature;
+    this.version += 1;
+    const snapshot: QueueSnapshot = {
+      ...draft,
+      version: this.version,
+      updatedAt: Date.now(),
+    };
     for (const listener of this.listeners) {
       try {
         listener(snapshot);
@@ -237,7 +252,7 @@ export class WorkQueueManager {
     const needsTimer = this.locks.size > 0;
     if (needsTimer && !this.reconcileTimer) {
       this.reconcileTimer = setInterval(() => {
-        if (this.latestPaseo && this.locks.size > 0) {
+        if (this.latestPaseo && this.locks.size > 0 && !this.reconcileInFlight) {
           void this.reconcile(this.latestPaseo).catch(() => {});
         }
       }, RECONCILE_INTERVAL_MS);
@@ -645,46 +660,54 @@ export class WorkQueueManager {
   }
 
   public async reconcile(paseo: PaseoApi): Promise<QueueSnapshot> {
-    this.latestPaseo = paseo;
-    await this.refreshCatalog(paseo);
-
-    // 1. Update or release any existing locks whose root + descendants are no longer running.
-    for (const [projectId, lock] of Array.from(this.locks.entries())) {
-      const root = this.knownAgents.get(lock.rootAgentId);
-      const rootBusy =
-        this.runningAgents.has(lock.rootAgentId) || isAgentRunningStatus(root?.status);
-      const activeSubagents = this.getActiveDescendants(lock.rootAgentId);
-
-      lock.rootAgentBusy = rootBusy;
-      lock.activeSubagents = activeSubagents;
-
-      if (rootBusy || activeSubagents.length > 0) {
-        this.clearGraceTimer(lock);
-      } else if (!lock.graceTimer) {
-        // Stale lock whose holder is completely idle — release and advance queue.
-        this.locks.delete(projectId);
-        void this.dispatchNext(projectId, paseo);
-      }
+    if (this.reconcileInFlight) {
+      return this.getSnapshot();
     }
+    this.reconcileInFlight = true;
+    try {
+      this.latestPaseo = paseo;
+      await this.refreshCatalog(paseo);
 
-    // 2. Discover any top-level agent already running in a project with no recorded lock yet.
-    for (const agent of this.knownAgents.values()) {
-      if (!this.runningAgents.has(agent.id) && !isAgentRunningStatus(agent.status)) {
-        continue;
+      // 1. Update or release any existing locks whose root + descendants are no longer running.
+      for (const [projectId, lock] of Array.from(this.locks.entries())) {
+        const root = this.knownAgents.get(lock.rootAgentId);
+        const rootBusy =
+          this.runningAgents.has(lock.rootAgentId) || isAgentRunningStatus(root?.status);
+        const activeSubagents = this.getActiveDescendants(lock.rootAgentId, lock.workspaceId);
+
+        lock.rootAgentBusy = rootBusy;
+        lock.activeSubagents = activeSubagents;
+
+        if (rootBusy || activeSubagents.length > 0) {
+          this.clearGraceTimer(lock);
+        } else if (!lock.graceTimer) {
+          // Stale lock whose holder is completely idle — release and advance queue.
+          this.locks.delete(projectId);
+          void this.dispatchNext(projectId, paseo);
+        }
       }
-      const rootAgentId = this.resolveRootAgentId(agent.id);
-      const root = this.knownAgents.get(rootAgentId);
-      const rootWorkspaceId = root?.workspaceId ?? agent.workspaceId;
-      if (!rootWorkspaceId) continue;
-      const ws = this.knownWorkspaces.get(rootWorkspaceId);
-      if (!ws) continue;
-      if (!this.locks.has(ws.projectId)) {
-        this.acquireOrRefreshLock(ws.projectId, rootWorkspaceId, rootAgentId);
+
+      // 2. Discover any top-level agent already running in a project with no recorded lock yet.
+      for (const agent of this.knownAgents.values()) {
+        if (!this.runningAgents.has(agent.id) && !isAgentRunningStatus(agent.status)) {
+          continue;
+        }
+        const rootAgentId = this.resolveRootAgentId(agent.id);
+        const root = this.knownAgents.get(rootAgentId);
+        const rootWorkspaceId = root?.workspaceId ?? agent.workspaceId;
+        if (!rootWorkspaceId) continue;
+        const ws = this.knownWorkspaces.get(rootWorkspaceId);
+        if (!ws) continue;
+        if (!this.locks.has(ws.projectId)) {
+          this.acquireOrRefreshLock(ws.projectId, rootWorkspaceId, rootAgentId);
+        }
       }
+
+      this.emit();
+      return this.getSnapshot();
+    } finally {
+      this.reconcileInFlight = false;
     }
-
-    this.emit();
-    return this.getSnapshot();
   }
 
   public async enqueue(

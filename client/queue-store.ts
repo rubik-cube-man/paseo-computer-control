@@ -29,8 +29,20 @@ export function subscribeQueueStore(listener: () => void): () => void {
 }
 
 export function startQueueStore(client: PluginClientContext): () => void {
-  const handle = client.subscribe(queueWatchSub, {}, (snapshot) => {
-    setSnapshot(snapshot);
+  const handle = client.subscribe(
+    queueWatchSub,
+    {},
+    (snapshot) => {
+      setSnapshot(snapshot);
+    },
+    {
+      onClosed: () => {
+        // Paseo automatically resubscribes after reconnects; avoid throwing when host is unreachable.
+      },
+    },
+  );
+  void handle.ready.catch(() => {
+    // Host may be offline or reconnecting; keep client quiet until reconnect succeeds.
   });
 
   return () => {

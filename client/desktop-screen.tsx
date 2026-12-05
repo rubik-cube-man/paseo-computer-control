@@ -234,7 +234,9 @@ export function DesktopControlView({
   const stateQuery = useQuery({
     queryKey: ["paseo-computer-control", host.id, "state"],
     queryFn: () => getState({}),
-    refetchInterval: pageVisible ? 5_000 : false,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchInterval: (query) => (pageVisible && !query.state.error ? 10_000 : false),
   });
 
   const stopControlMutation = useMutation({
@@ -252,6 +254,7 @@ export function DesktopControlView({
     queryKey: ["paseo-computer-control", host.id, "windows"],
     queryFn: () => listWindows({ includeMinimized: true }),
     enabled: windowsOpen,
+    retry: false,
   });
 
   const snapshotMutation = useMutation({
@@ -332,7 +335,10 @@ export function DesktopControlView({
   const handleStatusChange = useCallback(
     (status: PluginSubscriptionState["status"], err?: string) => {
       setStreamStatus(status);
-      if (err) {
+      if (status === "error") {
+        setStreaming(false);
+        setStreamError(err ?? "Host disconnected. Stream paused.");
+      } else if (err) {
         setStreamError(err);
       }
     },

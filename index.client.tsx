@@ -249,13 +249,20 @@ export default function contribute(client: PluginClientContext) {
 
   // Track workspaces for header buttons ("Desktop" + "Queue") and project lookup.
   const desktopButtons = new Map<string, PluginButtonRegistration>();
-  const queueHeaderButtons = new Map<string, PluginButtonRegistration>();
+  const queueHeaderButtons = new Map<
+    string,
+    { reg: PluginButtonRegistration; lastLabel: string }
+  >();
   const workspaceProjects = new Map<string, string>();
 
   // Track top-level agents for live Composer Pills ("Queue / Lock held / Locked by ...").
   const agentPills = new Map<
     string,
-    { workspaceId: string; reg: PluginButtonRegistration }
+    {
+      workspaceId: string;
+      reg: PluginButtonRegistration;
+      lastKey: string;
+    }
   >();
   let disposed = false;
 
@@ -321,20 +328,31 @@ export default function contribute(client: PluginClientContext) {
   }
 
   function refreshAllQueueButtons() {
-    for (const [workspaceId, reg] of queueHeaderButtons.entries()) {
-      reg.update({ label: computeQueueHeaderLabel(workspaceId) });
+    for (const [workspaceId, entry] of queueHeaderButtons.entries()) {
+      const nextLabel = computeQueueHeaderLabel(workspaceId);
+      if (nextLabel !== entry.lastLabel) {
+        entry.lastLabel = nextLabel;
+        entry.reg.update({ label: nextLabel });
+      }
     }
-    for (const { workspaceId, reg } of agentPills.values()) {
-      const next = computeComposerPillPresentation(workspaceId);
-      reg.update({ title: next.title, label: next.label, icon: next.icon });
+    for (const entry of agentPills.values()) {
+      const next = computeComposerPillPresentation(entry.workspaceId);
+      const nextKey = `${next.icon}|${next.label}|${next.title}`;
+      if (nextKey !== entry.lastKey) {
+        entry.lastKey = nextKey;
+        entry.reg.update({ title: next.title, label: next.label, icon: next.icon });
+      }
     }
   }
 
   const unsubscribeQueueStore = subscribeQueueStore(refreshAllQueueButtons);
 
-  function ensureWorkspaceButtons(workspaceId: string, projectId: string) {
+  function ensureWorkspaceButtons(workspaceId: string, projectId: string): boolean {
+    const prevProjectId = workspaceProjects.get(workspaceId);
     workspaceProjects.set(workspaceId, projectId);
-    if (disposed) return;
+    if (disposed) return false;
+
+    let addedOrChanged = prevProjectId !== projectId;
 
     if (!desktopButtons.has(workspaceId)) {
       const reg = client.addHeaderButton({
@@ -353,15 +371,17 @@ export default function contribute(client: PluginClientContext) {
         },
       });
       desktopButtons.set(workspaceId, reg);
+      addedOrChanged = true;
     }
 
     if (!queueHeaderButtons.has(workspaceId)) {
+      const initialLabel = computeQueueHeaderLabel(workspaceId);
       const reg = client.addHeaderButton({
         id: "watch-queue",
         workspaceId,
         button: {
           title: "Open Work Queue beside chat",
-          label: computeQueueHeaderLabel(workspaceId),
+          label: initialLabel,
           icon: "ListOrdered",
           behavior: {
             kind: "action",
@@ -371,8 +391,11 @@ export default function contribute(client: PluginClientContext) {
           },
         },
       });
-      queueHeaderButtons.set(workspaceId, reg);
+      queueHeaderButtons.set(workspaceId, { reg, lastLabel: initialLabel });
+      addedOrChanged = true;
     }
+
+    return addedOrChanged;
   }
 
   function removeWorkspaceButtons(workspaceId: string) {
@@ -384,7 +407,7 @@ export default function contribute(client: PluginClientContext) {
     }
     const q = queueHeaderButtons.get(workspaceId);
     if (q) {
-      q.remove();
+      q.reg.remove();
       queueHeaderButtons.delete(workspaceId);
     }
   }
@@ -392,6 +415,7 @@ export default function contribute(client: PluginClientContext) {
   function ensureAgentPill(agentId: string, workspaceId: string) {
     if (disposed || agentPills.has(agentId)) return;
     const initial = computeComposerPillPresentation(workspaceId);
+    const initialKey = `${initial.icon}|${initial.label}|${initial.title}`;
     const reg = client.addComposerPill({
       id: "work-queue-pill",
       workspaceId,
@@ -425,7 +449,7 @@ export default function contribute(client: PluginClientContext) {
         },
       },
     });
-    agentPills.set(agentId, { workspaceId, reg });
+    agentPills.set(agentId, { workspaceId, reg, lastKey: initialKey });
   }
 
   function removeAgentPill(agentId: string) {
@@ -452,8 +476,10 @@ export default function contribute(client: PluginClientContext) {
       return;
     }
     if (update.kind === "upsert") {
-      ensureWorkspaceButtons(update.workspace.id, update.workspace.projectId);
-      refreshAllQueueButtons();
+      const changed = ensureWorkspaceButtons(update.workspace.id, update.workspace.projectId);
+      if (changed) {
+        refreshAllQueueButtons();
+      }
     }
   });
 
@@ -509,7 +535,7 @@ export default function contribute(client: PluginClientContext) {
     stopQueueStore();
     for (const reg of desktopButtons.values()) reg.remove();
     desktopButtons.clear();
-    for (const reg of queueHeaderButtons.values()) reg.remove();
+    for (const { reg } of queueHeaderButtons.values()) reg.remove();
     queueHeaderButtons.clear();
     for (const { reg } of agentPills.values()) reg.remove();
     agentPills.clear();

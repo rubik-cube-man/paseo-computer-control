@@ -207,15 +207,23 @@ export default function contribute(server: PluginServerContext) {
         const signature = `${frame.width}x${frame.height}:${frame.cursor.x},${frame.cursor.y}:${imageHash}`;
         if (signature !== lastFrameSignature) {
           lastFrameSignature = signature;
-          await push({ type: "frame", frame });
+          try {
+            await push({ type: "frame", frame });
+          } catch {
+            break;
+          }
         }
       } catch (error) {
         if (signal.aborted) break;
         consecutiveErrors += 1;
         lastFrameSignature = null;
         const message = error instanceof Error ? error.message : String(error);
-        await push({ type: "error", message });
-        await waitWithSignal(Math.min(3000, 500 * consecutiveErrors), signal);
+        try {
+          await push({ type: "error", message });
+        } catch {
+          break;
+        }
+        await waitWithSignal(Math.min(5000, 1000 * consecutiveErrors), signal);
         continue;
       }
 
