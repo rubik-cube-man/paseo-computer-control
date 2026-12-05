@@ -2,8 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { PaseoApi, PaseoAgent, PaseoWorkspace } from "@getpaseo/client";
-import type { PluginHookAgent } from "@getpaseo/plugin/server";
+import type { PluginHandlerContext, PluginHookAgent } from "@getpaseo/plugin/server";
 import type { ComputerControlSettingsValues } from "../shared/contracts";
 import {
   QUEUE_TIMELINE_KIND,
@@ -15,6 +14,10 @@ import {
   type QueueSnapshot,
   type QueuedMessage,
 } from "../shared/queue-contracts";
+
+type PaseoApi = PluginHandlerContext["paseo"];
+type PaseoAgent = Awaited<ReturnType<PaseoApi["agents"]["list"]>>["entries"][number]["agent"];
+type PaseoWorkspace = Awaited<ReturnType<PaseoApi["workspaces"]["list"]>>["entries"][number];
 
 interface StoredQueueItem {
   id: string;
