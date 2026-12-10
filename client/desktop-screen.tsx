@@ -152,7 +152,7 @@ export function DesktopControlView({
   const writeClipboard = useRpc(desktopClipboardSetRpc);
 
   const [displayId, setDisplayId] = useState<string>("primary");
-  const [streaming, setStreaming] = useState<boolean>(true);
+  const [streaming, setStreaming] = useState<boolean>(false);
   const [pageVisible, setPageVisible] = useState<boolean>(true);
   const [pointerMode, setPointerMode] = useState<PointerMode>("click");
   const [frame, setFrame] = useState<RenderedFrame | null>(null);
@@ -205,7 +205,7 @@ export function DesktopControlView({
     };
   }, []);
   const [streamStatus, setStreamStatus] = useState<PluginSubscriptionState["status"] | "paused">(
-    "connecting",
+    "paused",
   );
   const [streamError, setStreamError] = useState<string | null>(null);
   const [stageSize, setStageSize] = useState<{ width: number; height: number }>({
@@ -936,13 +936,45 @@ export function DesktopControlView({
             ) : null}
           </Pressable>
         ) : (
-          <View style={{ alignItems: "center", gap: 10 }}>
-            <ActivityIndicator color={theme.colors.accent} />
-            <Text style={styles.muted}>
+          <View style={{ alignItems: "center", gap: 10, paddingHorizontal: 16 }}>
+            {streaming || snapshotMutation.isPending ? (
+              <ActivityIndicator color={theme.colors.accent} />
+            ) : (
+              <Icon name="Monitor" size={28} color={theme.colors.foregroundMuted} />
+            )}
+            <Text style={[styles.muted, { textAlign: "center" }]}>
               {unsupportedError
                 ? "Desktop control is unavailable on this host."
-                : "Capturing desktop screen..."}
+                : streaming || snapshotMutation.isPending
+                  ? "Capturing desktop screen..."
+                  : "Stream paused to save GPU/bandwidth. Click Live to stream or Snap for a single frame."}
             </Text>
+            {!unsupportedError && !streaming && !snapshotMutation.isPending ? (
+              <View style={styles.row}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Start live desktop stream"
+                  style={[styles.pill, styles.pillActive]}
+                  onPress={() => {
+                    setStreamError(null);
+                    setStreamStatus("connecting");
+                    setStreaming(true);
+                  }}
+                >
+                  <Icon name="Play" size={14} color={theme.colors.accentForeground} />
+                  <Text style={styles.pillTextActive}>Start Live Stream</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Take single desktop snapshot"
+                  style={styles.pill}
+                  onPress={() => snapshotMutation.mutate()}
+                >
+                  <Icon name="Camera" size={14} color={theme.colors.foreground} />
+                  <Text style={styles.pillText}>Take Snapshot</Text>
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         )}
       </View>
